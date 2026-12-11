@@ -69,6 +69,14 @@ def _comment(cell, text):
     cell.comment = c
 
 
+def _q(name):
+    """Quoted sheet name for formulas."""
+    return "'" + name.replace("'", "''") + "'"
+
+
+STANDALONE_NAMES = dict(model='Model', scen='Scenario Summary', cap='Cap Structure', src='Sources & Notes')
+
+
 def _hdr(ws, row, labels):
     for i, h in enumerate(labels):
         c = ws.cell(row=row, column=i + 1, value=h)
@@ -77,20 +85,11 @@ def _hdr(ws, row, labels):
         c.alignment = Alignment(horizontal='left' if i in (0, len(labels) - 1) else 'right')
 
 
-def build(cfg, out_path):
-    sym = cfg['ccy']                       # e.g. 'C$' or '£'
-    F_LOC = f'"{sym}"0.00;("{sym}"0.00);-'
-    F_LOCM = f'"{sym}"#,##0.0;("{sym}"#,##0.0);-'
-    bs_sym = 'US$' if cfg['bs_in_usd'] else sym
-    F_BSM = F_USDM if cfg['bs_in_usd'] else F_LOCM
-
-    wb = Workbook()
-
-    # ------------------------------------------------------------ Gold Price Deck
-    gd = wb.active
-    gd.title = 'Gold Price Deck'
+def build_gold_deck(wb, note, title='Gold Price Deck'):
+    """Adds the shared gold price deck sheet; returns its range references."""
+    gd = wb.create_sheet(title)
     gd['A1'] = 'Gold price deck (US$/oz)'; gd['A1'].font = _f(bold=True, size=14)
-    gd['A2'] = 'Blue = editable input. The Model sheet pulls the scenario selected in Model!C5.'
+    gd['A2'] = note
     gd['A2'].font = _f(GREY, italic=True)
     for col, h in zip('ABCDE', ['Year', 'Bear', 'Base', 'Bull', 'Basis / source']):
         c = gd[f'{col}5']; c.value = h; c.font = _f(WHITE, bold=True); c.fill = HEADFILL
@@ -105,12 +104,29 @@ def build(cfg, out_path):
     for col in 'BCD': gd.column_dimensions[col].width = 11
     gd.column_dimensions['E'].width = 110
     gd.freeze_panes = 'B6'
-    DECK_YEARS = "'Gold Price Deck'!$A$6:$A$14"
-    DECK_VALS = "'Gold Price Deck'!$B$6:$D$14"
-    DECK_HDR = "'Gold Price Deck'!$B$5:$D$5"
+    q = _q(title)
+    return dict(sheet=gd, years=f'{q}!$A$6:$A$14', vals=f'{q}!$B$6:$D$14', hdr=f'{q}!$B$5:$D$5')
+
+
+def build_company(wb, cfg, names, deck, scenario_link=None):
+    """Adds one company's Model, Scenario Summary, Cap Structure and Sources sheets (appended in that order).
+
+    scenario_link: formula for the scenario lever (e.g. "='Comparison'!$C$5"); None = local drop-down.
+    Returns row maps for building cross-company summaries.
+    """
+    sym = cfg['ccy']                       # e.g. 'C$' or '£'
+    F_LOC = f'"{sym}"0.00;("{sym}"0.00);-'
+    F_LOCM = f'"{sym}"#,##0.0;("{sym}"#,##0.0);-'
+    bs_sym = 'US$' if cfg['bs_in_usd'] else sym
+    F_BSM = F_USDM if cfg['bs_in_usd'] else F_LOCM
+    DECK_YEARS, DECK_VALS, DECK_HDR = deck['years'], deck['vals'], deck['hdr']
+    CAP, MODEL = _q(names['cap']), _q(names['model'])
+
+    m = wb.create_sheet(names['model'])
+    ss = wb.create_sheet(names['scen'])
 
     # ------------------------------------------------------------ Cap Structure
-    cs = wb.create_sheet('Cap Structure')
+    cs = wb.create_sheet(names['cap'])
     cs['A1'] = 'Capital structure, market data & balance sheet'; cs['A1'].font = _f(bold=True, size=14)
     cs['A2'] = f'Share counts in millions; prices in {sym} ({cfg["listing"]}). Blue = input; black = formula.'
     cs['A2'].font = _f(GREY, italic=True)
@@ -182,7 +198,6 @@ def build(cfg, out_path):
     cs.column_dimensions['F'].width = 105
 
     # ------------------------------------------------------------ Model
-    m = wb.create_sheet('Model', 0)
     m['A1'] = cfg['title']; m['A1'].font = _f(bold=True, size=14)
     m['A2'] = cfg['subtitle']; m['A2'].font = _f(GREY, italic=True)
     m['A3'] = 'Legend: blue = hardcoded input · black = formula · green = link to another sheet · yellow fill = key lever · shaded rows = requested outputs'
@@ -198,7 +213,11 @@ def build(cfg, out_path):
     r = 5
     for key, lab, v, fmt, yellow, note in levers:
         m[f'A{r}'] = lab; m[f'A{r}'].font = _f()
-        c = m[f'C{r}']; c.value = v; c.font = _f(BLUE, bold=key == 'scenario')
+        if key == 'scenario' and scenario_link:
+            v, note = scenario_link, 'Linked to the scenario selector on the Comparison sheet (drives all models in this workbook).'
+            m[f'D{r}'] = note
+        c = m[f'C{r}']; c.value = v
+        c.font = _f(GREEN if isinstance(v, str) and v.startswith('=') else BLUE, bold=key == 'scenario')
         if yellow: c.fill = YELLOW
         if fmt: c.number_format = fmt
         c.alignment = Alignment(horizontal='right')
@@ -218,8 +237,9 @@ def build(cfg, out_path):
         m[f'C{r}'] = fn(*ref_rows); m[f'C{r}'].number_format = '0.0%'; m[f'C{r}'].alignment = Alignment(horizontal='right')
         m[f'D{r}'] = note; m[f'D{r}'].font = _f(GREY, italic=True)
         r += 1
-    dv = DataValidation(type='list', formula1='"Bear,Base,Bull"', allow_blank=False)
-    m.add_data_validation(dv); dv.add('C5')
+    if not scenario_link:
+        dv = DataValidation(type='list', formula1='"Bear,Base,Bull"', allow_blank=False)
+        m.add_data_validation(dv); dv.add('C5')
 
     HR = r + 1
     m[f'A{HR}'] = 'Fiscal year (Dec YE)'; m[f'B{HR}'] = 'Unit'; m[f'{NOTE_COL}{HR}'] = 'Source / notes'
@@ -284,10 +304,10 @@ def build(cfg, out_path):
     gap()
 
     section('VALUATION')
-    price = [y['price_2025'], "='Cap Structure'!B19"] + [None] * 7
+    price = [y['price_2025'], f"={CAP}!B19"] + [None] * 7
     row('price', 'Share price', sym, lambda c, p: price[COLS.index(c)] if COLS.index(c) < 2 else f'={p}{cur[0]}',
         F_LOC, n['price'], is_key=True)
-    fx = [y['fx_2025'], "='Cap Structure'!B20"] + [None] * 7
+    fx = [y['fx_2025'], f"={CAP}!B20"] + [None] * 7
     row('fx', 'FX', cfg['fx_label'], lambda c, p: fx[COLS.index(c)] if COLS.index(c) < 2 else f'={p}{cur[0]}',
         F_FX, n['fx'])
     row('pusd', 'Share price', 'US$', lambda c, p: f'={c}{R["price"]}/{c}{R["fx"]}', F_USD2, 'Share price ÷ FX.')
@@ -300,10 +320,10 @@ def build(cfg, out_path):
         F_SH, 'Issuance: equity ÷ issue price × (1 + warrant coverage). Buybacks: amount ÷ share price.')
     row('sbc', 'SBC / equity-comp grants', 'M shares', y['sbc'], F_SH, n['sbc'])
     row('exp', 'Out-of-the-money option/warrant expiries', 'M shares',
-        lambda c, p: (f"=-SUMPRODUCT(('Cap Structure'!$E$5:$E$12={c}${HR})*"
-                      f"('Cap Structure'!$C$5:$C$12>{c}{R['price']})*'Cap Structure'!$B$5:$B$12)"),
+        lambda c, p: (f"=-SUMPRODUCT(({CAP}!$E$5:$E$12={c}${HR})*"
+                      f"({CAP}!$C$5:$C$12>{c}{R['price']})*{CAP}!$B$5:$B$12)"),
         F_SH, 'Instruments on the Cap Structure sheet with an expiry year drop out of FD if the share price is below their strike that year.')
-    row('rep', 'Reported fully diluted shares', 'M shares', ["='Cap Structure'!B35", "='Cap Structure'!B13"] + [None] * 7,
+    row('rep', 'Reported fully diluted shares', 'M shares', [f"={CAP}!B35", f"={CAP}!B13"] + [None] * 7,
         F_SH, n['reported_fd'])
     row('fd', 'Fully diluted shares (all-in)', 'M shares',
         lambda c, p: f'=IF(ISNUMBER({c}{R["rep"]}),{c}{R["rep"]},{p}{cur[0]}+{c}{R["new"]}+{c}{R["sbc"]}+{c}{R["exp"]})',
@@ -351,13 +371,12 @@ def build(cfg, out_path):
     m.sheet_view.zoomScale = 90
 
     # ------------------------------------------------------------ Scenario Summary
-    ss = wb.create_sheet('Scenario Summary', 1)
-    ss['A1'] = 'Scenario summary: all three gold decks side by side'; ss['A1'].font = _f(bold=True, size=14)
-    ss['A2'] = 'Every figure is a formula on the Model and Gold Price Deck sheets; production, AISC, attributable share, FD market cap and tax rate are shared across scenarios.'
+    ss['A1'] = f'{cfg["short"]}: scenario summary, all three gold decks side by side'; ss['A1'].font = _f(bold=True, size=14)
+    ss['A2'] = f'Every figure is a formula on the {names["model"]} and gold price deck sheets; production, AISC, attributable share, FD market cap and tax rate are shared across scenarios.'
     ss['A2'].font = _f(GREY, italic=True)
     ss['A4'] = 'US$ unless noted'; ss['B4'] = 'Scenario'
     for col in COLS:
-        ss[f'{col}4'] = f'=Model!{col}{HR}'
+        ss[f'{col}4'] = f'={MODEL}!{col}{HR}'
     for col in ['A', 'B'] + COLS:
         c = ss[f'{col}4']; c.font = _f(WHITE, bold=True); c.fill = HEADFILL
         c.alignment = Alignment(horizontal='left' if col in 'AB' else 'right')
@@ -366,25 +385,27 @@ def build(cfg, out_path):
         return f'INDEX({DECK_VALS},MATCH({col}$4,{DECK_YEARS},0),MATCH({s},{DECK_HDR},0))'
 
     def aism(col, s):
-        return f'({gold(col, s)}-Model!{col}${R["aisc"]})*Model!{col}${R["prod"]}*Model!{L["attrib"]}/1000000'
+        return f'({gold(col, s)}-{MODEL}!{col}${R["aisc"]})*{MODEL}!{col}${R["prod"]}*{MODEL}!{L["attrib"]}/1000000'
 
     def after_tax(col, s):
-        return f'({aism(col, s)}-MAX(0,{aism(col, s)})*Model!{col}${R["tax"]})'
+        return f'({aism(col, s)}-MAX(0,{aism(col, s)})*{MODEL}!{col}${R["tax"]})'
 
     blocks = [
-        ('Gold price (US$/oz)', F_USDOZ, lambda c, s: f'={gold(c, s)}'),
-        (attrib_label + ' (US$M)', F_USDM, lambda c, s: f'={aism(c, s)}'),
-        ('AISM yield on FD market cap', F_PCT, lambda c, s: f'=IF(Model!{c}${R["mcu"]}>0,{aism(c, s)}/Model!{c}${R["mcu"]},0)'),
-        ('After-tax AISM (US$M)', F_USDM, lambda c, s: f'={after_tax(c, s)}'),
-        ('After-tax AISM yield on FD market cap', F_PCT, lambda c, s: f'=IF(Model!{c}${R["mcu"]}>0,{after_tax(c, s)}/Model!{c}${R["mcu"]},0)'),
+        ('gold', 'Gold price (US$/oz)', F_USDOZ, lambda c, s: f'={gold(c, s)}'),
+        ('aism', attrib_label + ' (US$M)', F_USDM, lambda c, s: f'={aism(c, s)}'),
+        ('yield', 'AISM yield on FD market cap', F_PCT, lambda c, s: f'=IF({MODEL}!{c}${R["mcu"]}>0,{aism(c, s)}/{MODEL}!{c}${R["mcu"]},0)'),
+        ('ataism', 'After-tax AISM (US$M)', F_USDM, lambda c, s: f'={after_tax(c, s)}'),
+        ('atyield', 'After-tax AISM yield on FD market cap', F_PCT, lambda c, s: f'=IF({MODEL}!{c}${R["mcu"]}>0,{after_tax(c, s)}/{MODEL}!{c}${R["mcu"]},0)'),
     ]
+    SR = {}
     rr = 6
-    for title, fmt, fn in blocks:
+    for bkey, title, fmt, fn in blocks:
         ss[f'A{rr}'] = title
         for col in ['A', 'B'] + COLS:
             ss[f'{col}{rr}'].fill = SECFILL; ss[f'{col}{rr}'].font = _f(bold=True)
         rr += 1
         for scen in ['Bear', 'Base', 'Bull']:
+            SR[(bkey, scen)] = rr
             ss[f'B{rr}'] = scen; ss[f'B{rr}'].font = _f()
             for col in COLS:
                 c = ss[f'{col}{rr}']; c.value = fn(col, f'$B{rr}'); c.number_format = fmt
@@ -400,7 +421,7 @@ def build(cfg, out_path):
                             ('FD market cap (US$M)', 'mcu', F_USDM), ('Avg corporate tax rate', 'tax', F_PCT)]:
         ss[f'A{rr}'] = label; ss[f'A{rr}'].font = _f()
         for col in COLS:
-            c = ss[f'{col}{rr}']; c.value = f'=Model!{col}{R[key]}'; c.number_format = fmt
+            c = ss[f'{col}{rr}']; c.value = f'={MODEL}!{col}{R[key]}'; c.number_format = fmt
             c.font = _f(GREEN); c.alignment = Alignment(horizontal='right')
         rr += 1
     ss.column_dimensions['A'].width = 46
@@ -409,8 +430,8 @@ def build(cfg, out_path):
     ss.freeze_panes = 'C5'
 
     # ------------------------------------------------------------ Sources & Notes
-    sn = wb.create_sheet('Sources & Notes')
-    sn['A1'] = 'Sources, key facts & methodology'; sn['A1'].font = _f(bold=True, size=14)
+    sn = wb.create_sheet(names['src'])
+    sn['A1'] = f'{cfg["short"]}: sources, key facts & methodology'; sn['A1'].font = _f(bold=True, size=14)
     sn['A2'] = ('Compiled Dec 11, 2026 from search results of public releases and filings. '
                 'Verify against the latest filings (SEDAR+, SEC EDGAR, LSE RNS) before relying on this.')
     sn['A2'].font = _f(GREY, italic=True)
@@ -433,6 +454,10 @@ def build(cfg, out_path):
     sn.column_dimensions['C'].width = 42
     sn.column_dimensions['D'].width = 70
 
+    return dict(R=R, HR=HR, L=L, SR=SR, names=names, cfg=cfg)
+
+
+def finalize(wb):
     for ws in wb.worksheets:
         ws.sheet_view.showGridLines = False
         ws.page_setup.orientation = 'landscape'
@@ -444,5 +469,197 @@ def build(cfg, out_path):
                 if c.value is not None and c.font and c.font.name != FONT:
                     c.font = Font(name=FONT, size=10, bold=c.font.bold, italic=c.font.italic, color=c.font.color)
     wb.active = 0
+
+
+def build(cfg, out_path):
+    """Standalone single-company workbook: Model, Scenario Summary, Gold Price Deck, Cap Structure, Sources & Notes."""
+    wb = Workbook()
+    wb.remove(wb.active)
+    deck = build_gold_deck(wb, 'Blue = editable input. The Model sheet pulls the scenario selected in Model!C5.')
+    info = build_company(wb, cfg, STANDALONE_NAMES, deck)
+    wb.move_sheet(deck['sheet'], offset=2)  # Model, Scenario Summary, Gold Price Deck, Cap Structure, Sources
+    finalize(wb)
     wb.save(out_path)
-    return R, HR
+    return info
+
+
+def build_combined(cfgs, out_path, title, subtitle):
+    """One workbook: Comparison sheet, shared Gold Price Deck, then each company's four sheets (prefixed by code)."""
+    wb = Workbook()
+    wb.remove(wb.active)
+    comp = wb.create_sheet('Comparison')
+    deck = build_gold_deck(wb, 'Blue = editable input. Every model in this workbook pulls the scenario selected in Comparison!C5.')
+    infos = []
+    for cfg in cfgs:
+        code = cfg['code']
+        names = dict(model=f'{code} Model', scen=f'{code} Scenarios', cap=f'{code} Cap Structure', src=f'{code} Sources')
+        infos.append(build_company(wb, cfg, names, deck, scenario_link="='Comparison'!$C$5"))
+    _build_comparison(comp, infos, deck, title, subtitle)
+    finalize(wb)
+    wb.save(out_path)
+    return infos
+
+
+def _build_comparison(ws, infos, deck, title, subtitle):
+    ws['A1'] = title; ws['A1'].font = _f(bold=True, size=14)
+    ws['A2'] = subtitle; ws['A2'].font = _f(GREY, italic=True)
+    ws['A3'] = ('Legend: blue = input · black = formula · green = link to another sheet · yellow fill = selector. '
+                'Every number below is a live link to the company model sheets in this workbook.')
+    ws['A3'].font = _f(GREY, italic=True)
+
+    ws['A5'] = 'Gold price scenario (drives all four models)'; ws['A5'].font = _f(bold=True)
+    ws['C5'] = 'Base'; ws['C5'].font = _f(BLUE, bold=True); ws['C5'].fill = YELLOW
+    ws['D5'] = 'Select Bear / Base / Bull. Feeds each company\'s Model!C5 and the year-by-year table below.'
+    ws['A6'] = 'Year for scenario snapshot'; ws['A6'].font = _f()
+    ws['C6'] = '2030'; ws['C6'].font = _f(BLUE); ws['C6'].fill = YELLOW
+    ws['D6'] = 'Select a year (2025–2033) for the bear/base/bull snapshot table.'
+    for c in ('C5', 'C6'): ws[c].alignment = Alignment(horizontal='right')
+    for c in ('D5', 'D6'): ws[c].font = _f(GREY, italic=True)
+    dv1 = DataValidation(type='list', formula1='"Bear,Base,Bull"', allow_blank=False)
+    dv2 = DataValidation(type='list', formula1='"' + ','.join(YEARS) + '"', allow_blank=False)
+    ws.add_data_validation(dv1); ws.add_data_validation(dv2); dv1.add('C5'); dv2.add('C6')
+
+    def header(r, first, unit='Unit', last='Notes'):
+        ws[f'A{r}'] = first; ws[f'B{r}'] = unit; ws[f'{NOTE_COL}{r}'] = last
+        for y, col in zip(YEARS, COLS):
+            ws[f'{col}{r}'] = y
+        for col in ['A', 'B'] + COLS + [NOTE_COL]:
+            c = ws[f'{col}{r}']; c.font = _f(WHITE, bold=True); c.fill = HEADFILL
+            c.alignment = Alignment(horizontal='left' if col in ('A', 'B', NOTE_COL) else 'right')
+
+    def band(r, text):
+        ws[f'A{r}'] = text
+        for col in ['A', 'B'] + COLS + [NOTE_COL]:
+            ws[f'{col}{r}'].fill = SECFILL; ws[f'{col}{r}'].font = _f(bold=True)
+
+    def link_row(r, label, unit, fn, fmt, note='', bold=False, fill=None):
+        ws[f'A{r}'] = label; ws[f'A{r}'].font = _f(bold=bold)
+        ws[f'B{r}'] = unit; ws[f'B{r}'].font = _f(GREY)
+        for col in COLS:
+            c = ws[f'{col}{r}']; c.value = fn(col); c.number_format = fmt
+            c.font = _f(GREEN, bold=bold); c.alignment = Alignment(horizontal='right')
+            if fill: c.fill = fill
+        if fill:
+            for col in ('A', 'B'): ws[f'{col}{r}'].fill = fill
+        if note:
+            ws[f'{NOTE_COL}{r}'] = note; ws[f'{NOTE_COL}{r}'].font = _f(GREY, italic=True)
+
+    # ---- Table 1: selected scenario, year by year
+    r = 8
+    ws[f'A{r}'] = '1. Selected scenario, year by year'; ws[f'A{r}'].font = _f(bold=True, size=12)
+    r += 1
+    header(r, 'Selected scenario (C5)')
+    ws.freeze_panes = None
+    r += 1
+    ws[f'A{r}'] = 'Basis'; ws[f'A{r}'].font = _f(GREY, italic=True)
+    for y, col in zip(YEARS, COLS):
+        c = ws[f'{col}{r}']; c.value = 'Actual' if y == '2025' else 'Estimate'
+        c.font = _f(GREY, italic=True); c.alignment = Alignment(horizontal='right')
+    r += 1
+    link_row(r, 'Gold price', 'US$/oz',
+             lambda c: f'=INDEX({deck["vals"]},MATCH({c}$9,{deck["years"]},0),MATCH($C$5,{deck["hdr"]},0))',
+             F_USDOZ, 'Shared gold price deck (Gold Price Deck sheet).', bold=True)
+    r += 1
+    for info in infos:
+        cfg, R, mq = info['cfg'], info['R'], _q(info['names']['model'])
+        band(r, cfg['short'])
+        ws[f'{NOTE_COL}{r}'] = cfg['key_risk']; ws[f'{NOTE_COL}{r}'].font = _f(GREY, italic=True)
+        r += 1
+        link_row(r, 'Annual production', 'koz', lambda c, R=R, mq=mq: f'={mq}!{c}{R["prod"]}/1000', '#,##0.0;(#,##0.0);-',
+                 'Attributable share applied in AISM' if cfg['attributable'] < 1 else '')
+        r += 1
+        link_row(r, 'AISC', 'US$/oz', lambda c, R=R, mq=mq: f'={mq}!{c}{R["aisc"]}', F_USDOZ)
+        r += 1
+        link_row(r, 'AISM yield on FD market cap', '%', lambda c, R=R, mq=mq: f'={mq}!{c}{R["yield"]}', F_PCT,
+                 bold=True, fill=KEYFILL)
+        r += 2
+
+    # ---- Table 2: AISM yield by scenario, all years
+    r += 1
+    ws[f'A{r}'] = '2. AISM yield on FD market cap by gold scenario'; ws[f'A{r}'].font = _f(bold=True, size=12)
+    r += 1
+    hdr2 = r
+    header(r, 'All scenarios', 'Scenario')
+    r += 1
+    link_row(r, 'Gold price: Bear', 'US$/oz', lambda c: f'=INDEX({deck["vals"]},MATCH({c}${hdr2},{deck["years"]},0),1)', F_USDOZ)
+    r += 1
+    link_row(r, 'Gold price: Base', 'US$/oz', lambda c: f'=INDEX({deck["vals"]},MATCH({c}${hdr2},{deck["years"]},0),2)', F_USDOZ)
+    r += 1
+    link_row(r, 'Gold price: Bull', 'US$/oz', lambda c: f'=INDEX({deck["vals"]},MATCH({c}${hdr2},{deck["years"]},0),3)', F_USDOZ)
+    r += 1
+    for info in infos:
+        cfg, SR, sq = info['cfg'], info['SR'], _q(info['names']['scen'])
+        band(r, cfg['short'])
+        r += 1
+        for scen in ['Bear', 'Base', 'Bull']:
+            link_row(r, f'AISM yield: {scen}', scen, lambda c, sr=SR[('yield', scen)], sq=sq: f'={sq}!{c}{sr}', F_PCT,
+                     bold=scen == 'Base')
+            r += 1
+        r += 1
+
+    # ---- Table 3: snapshot for the selected year
+    r += 1
+    ws[f'A{r}'] = '3. AISM yield snapshot for the year in C6'; ws[f'A{r}'].font = _f(bold=True, size=12)
+    r += 1
+    for col, h in zip(['A', 'B', 'C', 'D', 'E'], ['Company', 'Year', 'Bear', 'Base', 'Bull']):
+        c = ws[f'{col}{r}']; c.value = h; c.font = _f(WHITE, bold=True); c.fill = HEADFILL
+        c.alignment = Alignment(horizontal='left' if col == 'A' else 'right')
+    r += 1
+    ws[f'A{r}'] = 'Gold price (US$/oz)'; ws[f'A{r}'].font = _f(bold=True)
+    ws[f'B{r}'] = '=$C$6'; ws[f'B{r}'].alignment = Alignment(horizontal='right')
+    for i, col in enumerate(['C', 'D', 'E']):
+        c = ws[f'{col}{r}']; c.value = f'=INDEX({deck["vals"]},MATCH($C$6,{deck["years"]},0),{i + 1})'
+        c.number_format = F_USDOZ; c.font = _f(GREEN, bold=True); c.alignment = Alignment(horizontal='right')
+    r += 1
+    for info in infos:
+        cfg, SR, sq = info['cfg'], info['SR'], _q(info['names']['scen'])
+        ws[f'A{r}'] = cfg['short']; ws[f'A{r}'].font = _f()
+        ws[f'B{r}'] = '=$C$6'; ws[f'B{r}'].alignment = Alignment(horizontal='right')
+        for col, scen in zip(['C', 'D', 'E'], ['Bear', 'Base', 'Bull']):
+            row_ = SR[('yield', scen)]
+            c = ws[f'{col}{r}']
+            c.value = f'=INDEX({sq}!$C${row_}:$K${row_},MATCH($C$6,{deck["years"]},0))'
+            c.number_format = F_PCT; c.font = _f(GREEN, bold=scen == 'Base'); c.alignment = Alignment(horizontal='right')
+        r += 1
+
+    # ---- Table 4: market snapshot
+    r += 1
+    ws[f'A{r}'] = '4. Market snapshot (latest prices used in the models)'; ws[f'A{r}'].font = _f(bold=True, size=12)
+    r += 1
+    heads = ['Company', 'As of', 'Share price', 'FX per US$1', 'FD shares (M)', 'FD mkt cap (US$M)', 'Attributable']
+    for col, h in zip(['A', 'B', 'C', 'D', 'E', 'F', 'G'], heads):
+        c = ws[f'{col}{r}']; c.value = h; c.font = _f(WHITE, bold=True); c.fill = HEADFILL
+        c.alignment = Alignment(horizontal='left' if col == 'A' else 'right')
+    r += 1
+    for info in infos:
+        cfg, cq, mq = info['cfg'], _q(info['names']['cap']), _q(info['names']['model'])
+        sym = cfg['ccy']
+        ws[f'A{r}'] = f'{cfg["short"]} ({cfg["listing_short"]})'; ws[f'A{r}'].font = _f()
+        cells = [('B', f'={cq}!B18', None), ('C', f'={cq}!B19', f'"{sym}"0.00'), ('D', f'={cq}!B20', F_FX),
+                 ('E', f'={cq}!B13', F_SH), ('F', f'={cq}!B22', '$#,##0;($#,##0);-'), ('G', f'={mq}!{info["L"]["attrib"]}', '0%')]
+        for col, fm, fmt in cells:
+            c = ws[f'{col}{r}']; c.value = fm; c.font = _f(GREEN); c.alignment = Alignment(horizontal='right')
+            if fmt: c.number_format = fmt
+        r += 1
+
+    # ---- Reading notes
+    r += 1
+    ws[f'A{r}'] = 'How to read this'; ws[f'A{r}'].font = _f(bold=True, size=12)
+    notes = [
+        'AISM = (gold price − AISC) × production (× attributable share for Endeavour). Yields are pre-tax; after-tax yields are on each company\'s Model and Scenarios sheets.',
+        'Share prices are held at the latest price for every future year ("yield to a buyer today"). FD share counts move with buybacks (Endeavour, Mineros) and equity funding (Talisker\'s mill roughly doubles its count by 2028).',
+        'AISC is a fixed input per year and does not move with the gold scenario. Aris and Mineros buy much of their ore at gold-linked prices, so their real bear-to-bull range is narrower than shown.',
+        'To change an assumption, edit the blue cells on the relevant company\'s Model sheet (or the Gold Price Deck); this sheet updates automatically. Sources and flagged estimates are on each company\'s Sources sheet.',
+    ]
+    for i, t in enumerate(notes):
+        rr = r + 1 + i
+        c = ws[f'A{rr}']; c.value = f'{i + 1}. {t}'; c.font = _f()
+        ws.merge_cells(f'A{rr}:{NOTE_COL}{rr}')
+        c.alignment = Alignment(wrap_text=True, vertical='top')
+        ws.row_dimensions[rr].height = 28
+
+    ws.column_dimensions['A'].width = 44
+    ws.column_dimensions['B'].width = 12
+    for col in COLS: ws.column_dimensions[col].width = 11.5
+    ws.column_dimensions[NOTE_COL].width = 80
+    ws.sheet_view.zoomScale = 90

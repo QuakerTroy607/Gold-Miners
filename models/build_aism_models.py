@@ -9,13 +9,15 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from aism_template import build  # noqa: E402
+from aism_template import build, build_combined  # noqa: E402
 
 E = None  # blank cell (reported share count used instead)
 
 
 # --------------------------------------------------------------------------- Talisker
 TALISKER = dict(
+    code='TSK', short='Talisker Resources', listing_short='TSX: TSK',
+    key_risk='Mill build & financing (C$416M); FD shares ~double by 2028; PEA relies on Inferred resources.',
     file='Talisker_Resources_AISM_Model_2025-2033.xlsx',
     title='Talisker Resources Ltd. (TSX: TSK): AISM model, 2025–2033',
     subtitle='Bralorne Gold Project, British Columbia · US$ unless noted · prepared Dec 11, 2026 from company releases and filings; estimates flagged in notes and cell comments',
@@ -102,6 +104,8 @@ TALISKER = dict(
 
 # --------------------------------------------------------------------------- Endeavour
 ENDEAVOUR = dict(
+    code='EDV', short='Endeavour Mining', listing_short='LSE: EDV',
+    key_risk='Company 1.5 Moz/yr target from 2030 (Assafou first gold H1-2029); Mana restart timing.',
     file='Endeavour_Mining_AISM_Model_2025-2033.xlsx',
     title='Endeavour Mining plc (LSE: EDV): AISM model, 2025–2033',
     subtitle="West African gold producer: Houndé, Mana (Burkina Faso); Ity, Lafigué, Assafou project (Côte d'Ivoire); Sabodala-Massawa (Senegal) · US$ unless noted · prepared Dec 11, 2026; estimates flagged in notes and cell comments",
@@ -176,7 +180,7 @@ ENDEAVOUR = dict(
         ('GBP/USD', 'Dec 2026 avg 1.3008 to Dec 4; 2026 low 1.2954', 'Pound Sterling Live', 'https://www.poundsterlinglive.com/data/currencies/gbp-pairs/GBPUSD-exchange-rate/history/2026'),
     ],
     method_notes=[
-        'Production and AISC are on a 100% basis (as Endeavour reports); AISM is scaled by the attributable share (Model!C6) so the yield compares like-for-like with the equity market cap.',
+        'Production and AISC are on a 100% basis (as Endeavour reports); AISM is scaled by the attributable share lever (C6 on the model sheet) so the yield compares like-for-like with the equity market cap.',
         'Endeavour reports in US$ and its primary listing is in London, quoted in pence; the model uses pounds (pence ÷ 100) and £ per US$1.',
         'Buybacks are modeled at the held-flat share price; dividends are a memo item and do not change the share count.',
     ],
@@ -184,6 +188,8 @@ ENDEAVOUR = dict(
 
 # --------------------------------------------------------------------------- Aris
 ARIS = dict(
+    code='ARIS', short='Aris Mining', listing_short='TSX: ARIS',
+    key_risk='~500 koz/yr target from 2028 (Segovia + Marmato expansions); Toroparu/Soto Norte excluded.',
     file='Aris_Mining_AISM_Model_2025-2033.xlsx',
     title='Aris Mining Corporation (TSX: ARIS): AISM model, 2025–2033',
     subtitle='Colombian gold producer: Segovia and Marmato (bulk-mining expansion); Soto Norte and Toroparu (Guyana) projects not in model · US$ unless noted · prepared Dec 11, 2026; estimates flagged in notes and cell comments',
@@ -259,6 +265,8 @@ ARIS = dict(
 
 # --------------------------------------------------------------------------- Mineros
 MINEROS = dict(
+    code='MSA', short='Mineros', listing_short='TSX: MSA',
+    key_risk='Porvenir expansion from 2029; La Pepa / Tolima (500 koz GEO target) excluded.',
     file='Mineros_AISM_Model_2025-2033.xlsx',
     title='Mineros S.A. (TSX: MSA; BVC: MINEROS): AISM model, 2025–2033',
     subtitle='Gold producer: Hemco (Nicaragua) and Nechí alluvial (Colombia); Porvenir expansion from 2029; La Pepa (Chile) and Tolima not in model · US$ unless noted · prepared Dec 11, 2026; estimates flagged in notes and cell comments',
@@ -330,9 +338,19 @@ MINEROS = dict(
 
 COMPANIES = [TALISKER, ENDEAVOUR, ARIS, MINEROS]
 
+COMBINED_FILE = 'Gold_Miners_AISM_Comparison_2025-2033.xlsx'
+COMBINED_ORDER = [ENDEAVOUR, ARIS, MINEROS, TALISKER]
+
 if __name__ == '__main__':
     out_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
     for cfg in COMPANIES:
         path = os.path.join(out_dir, cfg['file'])
         build(cfg, path)
         print('saved', path)
+    path = os.path.join(out_dir, COMBINED_FILE)
+    build_combined(
+        COMBINED_ORDER, path,
+        title='Gold miners AISM comparison, 2025–2033: Endeavour, Aris, Mineros, Talisker',
+        subtitle='US$ unless noted · all four full models in this workbook, linked live · prepared Dec 11, 2026 from company releases and filings; estimates flagged on each company\'s sheets',
+    )
+    print('saved', path)

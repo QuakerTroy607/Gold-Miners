@@ -117,7 +117,10 @@ computation runs client-side from the in-memory data model.
 
 [`models/`](models/) holds standalone Excel versions of the AISM model
 (2025–2033, live formulas, bear/base/bull selector) for Talisker Resources,
-Endeavour Mining, Aris Mining and Mineros. Each company's inputs, sources
+Endeavour Mining, Aris Mining and Mineros, plus
+`Gold_Miners_AISM_Comparison_2025-2033.xlsx`, which holds all four models in
+one workbook behind a live Comparison sheet (one gold-scenario selector
+drives every model). Each company's inputs, sources
 and flagged estimates live in
 [`models/build_aism_models.py`](models/build_aism_models.py), which
 regenerates every workbook from the shared template in
