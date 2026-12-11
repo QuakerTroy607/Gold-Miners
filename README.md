@@ -112,3 +112,20 @@ Key simplifications worth knowing about:
 
 Vite + React + TypeScript + Tailwind CSS v4 + Recharts. No backend — all
 computation runs client-side from the in-memory data model.
+
+## Excel AISM models
+
+[`models/`](models/) holds standalone Excel versions of the AISM model
+(2025–2033, live formulas, bear/base/bull selector) for Talisker Resources,
+Endeavour Mining, Aris Mining and Mineros. Each company's inputs, sources
+and flagged estimates live in
+[`models/build_aism_models.py`](models/build_aism_models.py), which
+regenerates every workbook from the shared template in
+[`models/aism_template.py`](models/aism_template.py):
+
+```bash
+python models/build_aism_models.py
+```
+
+openpyxl writes formulas without cached values, so open the files in Excel
+(or recalculate them with LibreOffice) before reading them with other tools.
