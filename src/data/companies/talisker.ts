@@ -38,7 +38,7 @@ export const talisker: CompanyInputs = {
       // Strikes are in C$. All are out of the money at C$0.55, so the treasury method adds nothing.
       { count: 4_071_500, strikePrice: 0.8 }, // stock options: ESTIMATED wtd-avg strike
       { count: 13_624_999, strikePrice: 2.7 }, // TSK.WT.A, from the Mar 2026 C$2.00 unit deal; expire Mar 10, 2028
-      { count: 26_234_427, strikePrice: 1.1 }, // other warrants: ESTIMATED wtd-avg strike
+      { count: 26_230_427, strikePrice: 1.1 }, // other warrants: ESTIMATED wtd-avg strike
     ],
     convertibleNotes: [],
   },
