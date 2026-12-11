@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { companies } from './data/companies';
 import { defaultGoldPriceDeck } from './data/goldPrice';
-import { runValuation } from './lib/valuation';
+import { runValuation, withCapitalMarkets } from './lib/valuation';
 import type { CompanyInputs, GoldPriceScenarioName, GoldPriceYear } from './types';
 import { CompanySelector } from './components/CompanySelector';
 import { SummaryCards } from './components/SummaryCards';
@@ -11,13 +11,14 @@ import { ProjectionsPanel } from './components/ProjectionsPanel';
 import { ReserveResourcePanel } from './components/ReserveResourcePanel';
 import { FcfCharts } from './components/FcfCharts';
 import { FcfTable } from './components/FcfTable';
+import { AismPanel } from './components/AismPanel';
 
 function cloneCompany(c: CompanyInputs): CompanyInputs {
   return JSON.parse(JSON.stringify(c));
 }
 
 function buildInitialState(): Record<string, CompanyInputs> {
-  return Object.fromEntries(companies.map((c) => [c.id, cloneCompany(c)]));
+  return Object.fromEntries(companies.map((c) => [c.id, withCapitalMarkets(cloneCompany(c))]));
 }
 
 function App() {
@@ -51,8 +52,8 @@ function App() {
                 Gold Miners Valuation Tool
               </h1>
               <p className="text-xs text-neutral-500">
-                Fully diluted shares · gold price & AISC projections · reserve/resource life · FCF
-                yield, FCF/share & buyback modeling
+                Fully diluted shares · gold price & AISC projections · AISM & AISM yield ·
+                reserve/resource life · FCF yield, FCF/share & buyback modeling
               </p>
             </div>
             <CompanySelector
@@ -67,13 +68,22 @@ function App() {
 
       <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-8">
         <div className="rounded-lg border border-amber-900/50 bg-amber-950/30 px-4 py-2.5 text-xs text-amber-200">
-          All figures preloaded here are illustrative placeholders for demonstration, not sourced
-          live from filings. Replace them with figures from each company's most recent 10-K/40-F/AIF,
-          investor presentation, and reserve statement (in <code>src/data/companies/</code>, or via
-          the editable fields below) before using this for real investment decisions.
+          Talisker (TSK) inputs were compiled from company releases and filings as of Dec 2026, with
+          estimates flagged in <code>src/data/companies/talisker.ts</code>. The other companies are
+          illustrative placeholders. Verify everything against the latest 10-K/40-F/AIF, MD&A and
+          technical reports (in <code>src/data/companies/</code>, or via the editable fields below)
+          before using this for real investment decisions.
         </div>
 
         <SummaryCards result={result} />
+
+        <AismPanel
+          inputs={inputs}
+          onChange={updateInputs}
+          rows={result.aism[scenario]}
+          scenario={scenario}
+          onScenarioChange={setScenario}
+        />
 
         <FcfCharts result={result} />
 

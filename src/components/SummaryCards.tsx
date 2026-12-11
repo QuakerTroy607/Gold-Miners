@@ -22,10 +22,10 @@ export function SummaryCards({ result }: Props) {
       <Card
         label="Fully diluted shares"
         value={formatCompactNumber(result.fullyDiluted.fullyDilutedShares)}
-        sub={`${formatCompactNumber(result.fullyDiluted.basicShares)} basic + dilution`}
+        sub={`${formatCompactNumber(result.fullyDiluted.basicShares)} basic + ITM dilution (treasury method)`}
       />
-      <Card label="Market cap" value={formatUsd(result.marketCap, { compact: true })} />
-      <Card label="Enterprise value" value={formatUsd(result.enterpriseValue, { compact: true })} />
+      <Card label="Market cap" value={formatUsd(result.marketCap, { compact: true })} sub="US$, treasury-method FD" />
+      <Card label="Enterprise value" value={formatUsd(result.enterpriseValue, { compact: true })} sub="US$" />
       <Card label="Reserve life (P&P)" value={formatYears(result.reserveLifeYears)} sub="vs. near-term run-rate production" />
       <Card label="Resource life (M&I)" value={formatYears(result.resourceLifeYears)} sub="vs. near-term run-rate production" />
       <Card

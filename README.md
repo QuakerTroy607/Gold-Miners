@@ -18,6 +18,11 @@ company it computes:
   cash costs − other cash costs − growth capex − cash taxes) per scenario,
   per year, expressed as a yield on today's market cap and on a per-share
   basis.
+- **AISM model** — per-year estimated production, AISC/oz, AISM
+  (all-in sustaining margin, US$M), AISM yield on fully diluted market cap,
+  share price, fully diluted shares, FD market cap and average corporate tax
+  rate (plus after-tax AISM and yield), by gold price scenario, with CSV
+  export.
 - **Expected share buybacks** — a capital allocation model that pays a
   fixed dividend, then allocates a configurable share of *residual* FCF to
   buybacks (subject to a minimum cash buffer), and tracks the resulting
@@ -35,12 +40,22 @@ production build in `dist/`.
 
 ## Data model & editing
 
-Three example companies are preloaded (Newmont, Agnico Eagle, Barrick) in
-[`src/data/companies/`](src/data/companies/), plus a shared gold price deck
-in [`src/data/goldPrice.ts`](src/data/goldPrice.ts).
+Four companies are preloaded in [`src/data/companies/`](src/data/companies/),
+plus a shared 2025–2033 gold price deck in
+[`src/data/goldPrice.ts`](src/data/goldPrice.ts) (2025 = LBMA average,
+2026 = near-complete-year estimate, 2027+ = bear/base/bull assumptions).
 
-**These figures are illustrative placeholders for demonstration only** —
-not pulled live from filings. Before using this for real analysis, either:
+- **Talisker Resources (TSK)** — a 2025–2033 model of the Bralorne Gold
+  Project built from company releases and filings as of Dec 2026 (FY2025
+  MD&A, the Sep 2026 operational update and PEA, the 2026 resource
+  statement, and the reported capital structure). Estimates, such as AISC
+  before commercial production, the funding plan for the mill and the tax
+  schedule, are flagged inline in
+  [`talisker.ts`](src/data/companies/talisker.ts).
+- **Newmont, Agnico Eagle, Barrick** — **illustrative placeholders only**,
+  not pulled from filings.
+
+Before using any of this for real analysis, either:
 
 1. Edit the numbers directly in the app (share price, share count, balance
    sheet, capital allocation policy, production/AISC guidance, reserves,
@@ -69,8 +84,26 @@ Key simplifications worth knowing about:
   projected future market cap), consistent with "yield to a buyer today."
 - **Reserve/resource life** uses the average of the first three projection
   years' production as the run-rate denominator.
-- **Cash taxes** are a flat effective rate applied to positive pretax cash
-  flow; no NOLs, minimum taxes, or per-jurisdiction detail.
+- **Cash taxes** use each year's average corporate tax rate when one is set
+  (Projections or AISM panel), else the flat default rate. NOLs, minimum
+  taxes and per-jurisdiction detail aren't modeled beyond what you put in
+  that per-year rate.
+- **Listing currency** — share price, option/warrant strikes and dividends
+  per share are in the listing currency (e.g. C$ for TSX names) and
+  converted at the FX rate (listing currency per US$1). All other money
+  fields are US$.
+- **AISM model** — AISM = (gold price − AISC) × production, so it's before
+  growth capex, exploration outside AISC, interest and tax. AISM yield is
+  measured against each year's FD market cap, where FD is the *all-in*
+  count (every option, warrant, RSU and convertible, no treasury-method
+  netting, the usual convention for juniors). The summary cards and FCF
+  model still use treasury-method FD. Estimate years use your per-year
+  share price (default: today's price held flat, i.e. "yield to a buyer
+  today"). FD shares roll forward as
+  `prior FD + equity raised ÷ (price × (1 − discount)) × (1 + warrant
+  coverage) + other dilution`, unless a reported count is set for that
+  year. Companies without explicit capital markets data default to a flat
+  price and no dilution.
 - Convertible notes are treated as dilutive (if-converted) whenever
   in-the-money; if not, they're assumed repaid in cash without adjusting
   enterprise value logic beyond total debt.

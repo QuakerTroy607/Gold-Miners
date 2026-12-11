@@ -1,13 +1,30 @@
 import type {
+  AismYearResult,
+  CapitalMarketsYear,
   CompanyInputs,
+  EquityIssuancePolicy,
   FullyDilutedShareResult,
   GoldPriceScenarioName,
   GoldPriceYear,
   ValuationResult,
+  YearProjection,
   YearResult,
 } from '../types';
 
 const SCENARIOS: GoldPriceScenarioName[] = ['bear', 'base', 'bull'];
+
+const DEFAULT_EQUITY_ISSUANCE: EquityIssuancePolicy = { issueDiscountPct: 0, warrantCoveragePct: 0 };
+
+/** Listing-currency units per US$1 for today's share price (1 for US$ listings). */
+export function currentFxPerUsd(inputs: CompanyInputs): number {
+  const fx = inputs.market.fxPerUsd ?? 1;
+  return fx > 0 ? fx : 1;
+}
+
+/** The year's average corporate tax rate (%): per-year override, else the flat effective rate. */
+export function taxRateFor(inputs: CompanyInputs, projection: YearProjection): number {
+  return projection.taxRatePct ?? inputs.capitalAllocation.effectiveTaxRatePct;
+}
 
 /**
  * Treasury stock method for options: only in-the-money tranches are dilutive,
@@ -47,6 +64,48 @@ export function computeFullyDilutedShares(
   };
 }
 
+/**
+ * "All-in" fully diluted count, the convention for junior miners: every option, warrant, RSU and
+ * convertible is counted regardless of strike (no treasury-method netting).
+ */
+export function computeAllInFullyDilutedShares(inputs: CompanyInputs): number {
+  const { shares } = inputs;
+  const options = shares.options.reduce((sum, t) => sum + t.count, 0);
+  const convertibles = shares.convertibleNotes.reduce(
+    (sum, n) => sum + (n.conversionPrice > 0 ? n.principal / n.conversionPrice : 0),
+    0,
+  );
+  return shares.basicSharesOutstanding + shares.restrictedShareUnits + options + convertibles;
+}
+
+/**
+ * Default capital markets path for companies without explicit per-year assumptions: today's share
+ * price and FX held flat, today's all-in FD count, no equity raises or other dilution.
+ */
+export function buildDefaultCapitalMarkets(inputs: CompanyInputs): CapitalMarketsYear[] {
+  const fdShares = computeAllInFullyDilutedShares(inputs);
+  return inputs.projections.map((p, idx) => ({
+    year: p.year,
+    sharePrice: inputs.market.sharePrice,
+    fxPerUsd: currentFxPerUsd(inputs),
+    fdSharesOverride: idx === 0 ? fdShares : undefined,
+    equityRaised: 0,
+    otherDilutionShares: 0,
+  }));
+}
+
+/** Fills in any capital markets years missing for the company's projection years. */
+export function withCapitalMarkets(inputs: CompanyInputs): CompanyInputs {
+  const defaults = buildDefaultCapitalMarkets(inputs);
+  const existing = inputs.capitalMarkets ?? [];
+  const capitalMarkets = defaults.map((d) => existing.find((c) => c.year === d.year) ?? d);
+  return {
+    ...inputs,
+    capitalMarkets,
+    equityIssuance: inputs.equityIssuance ?? { ...DEFAULT_EQUITY_ISSUANCE },
+  };
+}
+
 export function computeReserveLifeYears(inputs: CompanyInputs): number {
   const annualProduction = averageNearTermProduction(inputs);
   if (annualProduction <= 0) return 0;
@@ -81,7 +140,8 @@ function goldPriceFor(
  * single gold price scenario. Buybacks are funded from residual FCF (after
  * dividends) subject to a minimum cash buffer, and are assumed executed at
  * today's share price (a simplification — real buyback prices vary with the
- * share price path, which this model does not forecast).
+ * share price path, which this model does not forecast). Taxes use each
+ * year's average corporate tax rate.
  */
 function projectScenario(
   inputs: CompanyInputs,
@@ -103,13 +163,14 @@ function projectScenario(
       aiscCash -
       yearProjection.otherCashCosts -
       yearProjection.growthCapex;
-    const taxes = Math.max(0, pretaxCashFlow) * (capitalAllocation.effectiveTaxRatePct / 100);
+    const taxes = Math.max(0, pretaxCashFlow) * (taxRateFor(inputs, yearProjection) / 100);
     const freeCashFlow = pretaxCashFlow - taxes;
 
     const fcfPerShare = sharesOutstanding > 0 ? freeCashFlow / sharesOutstanding : 0;
     const fcfYieldPct = marketCap > 0 ? (freeCashFlow / marketCap) * 100 : 0;
 
-    const dividendsPaid = capitalAllocation.dividendPerShare * sharesOutstanding;
+    const dividendsPaid =
+      (capitalAllocation.dividendPerShare / currentFxPerUsd(inputs)) * sharesOutstanding;
     const residualFcf = freeCashFlow - dividendsPaid;
 
     const cashAfterOperatingAndDividends = cashBalance + freeCashFlow - dividendsPaid;
@@ -122,8 +183,8 @@ function projectScenario(
       residualFcf * (capitalAllocation.buybackPayoutOfResidualFcfPct / 100),
     );
     const buybackSpend = Math.min(desiredBuyback, availableForBuyback);
-    const sharesRepurchased =
-      inputs.market.sharePrice > 0 ? buybackSpend / inputs.market.sharePrice : 0;
+    const sharePriceUsd = inputs.market.sharePrice / currentFxPerUsd(inputs);
+    const sharesRepurchased = sharePriceUsd > 0 ? buybackSpend / sharePriceUsd : 0;
 
     cashBalance = cashAfterOperatingAndDividends - buybackSpend;
     sharesOutstanding = Math.max(0, sharesOutstanding - sharesRepurchased);
@@ -152,12 +213,80 @@ function projectScenario(
   });
 }
 
+/**
+ * Rolls the fully diluted share count, share price and FD market cap forward year by year. Scenario
+ * independent: the share price path is an explicit assumption, not derived from the gold price.
+ */
+export function projectCapitalMarkets(inputs: CompanyInputs) {
+  const filled = withCapitalMarkets(inputs);
+  const capitalMarkets = filled.capitalMarkets ?? [];
+  const issuance = filled.equityIssuance ?? DEFAULT_EQUITY_ISSUANCE;
+  let fdShares = computeAllInFullyDilutedShares(inputs);
+
+  return inputs.projections.map((p) => {
+    const cm = capitalMarkets.find((c) => c.year === p.year)!;
+    const issuePrice = cm.sharePrice * (1 - issuance.issueDiscountPct / 100);
+    const newShares = issuePrice > 0 ? cm.equityRaised / issuePrice : 0;
+    const sharesIssued = newShares * (1 + issuance.warrantCoveragePct / 100);
+
+    fdShares =
+      cm.fdSharesOverride !== undefined
+        ? cm.fdSharesOverride
+        : Math.max(0, fdShares + sharesIssued + cm.otherDilutionShares);
+
+    const fxPerUsd = cm.fxPerUsd > 0 ? cm.fxPerUsd : 1;
+    const fdMarketCapLocal = fdShares * cm.sharePrice;
+    return {
+      year: p.year,
+      isActual: cm.isActual ?? false,
+      sharePrice: cm.sharePrice,
+      fxPerUsd,
+      fullyDilutedShares: fdShares,
+      sharesIssued: cm.fdSharesOverride !== undefined ? 0 : sharesIssued,
+      fdMarketCapLocal,
+      fdMarketCapUsd: fdMarketCapLocal / fxPerUsd,
+    };
+  });
+}
+
+/**
+ * AISM model for one gold price scenario: AISM = (gold price − AISC) × production, its yield on the
+ * year's fully diluted market cap, and the same after tax at the year's average corporate tax rate.
+ */
+function projectAism(
+  inputs: CompanyInputs,
+  goldPrices: GoldPriceYear[],
+  scenario: GoldPriceScenarioName,
+  capitalPath: ReturnType<typeof projectCapitalMarkets>,
+): AismYearResult[] {
+  return inputs.projections.map((p, idx) => {
+    const cap = capitalPath[idx];
+    const goldPrice = goldPriceFor(goldPrices, p.year, scenario);
+    const aism = (goldPrice - p.aiscPerOz) * p.productionOz;
+    const taxRatePct = taxRateFor(inputs, p);
+    const afterTaxAism = aism - Math.max(0, aism) * (taxRatePct / 100);
+    const yieldOn = (v: number) => (cap.fdMarketCapUsd > 0 ? (v / cap.fdMarketCapUsd) * 100 : 0);
+    return {
+      ...cap,
+      goldPrice,
+      productionOz: p.productionOz,
+      aiscPerOz: p.aiscPerOz,
+      aism,
+      aismYieldPct: yieldOn(aism),
+      taxRatePct,
+      afterTaxAism,
+      afterTaxAismYieldPct: yieldOn(afterTaxAism),
+    };
+  });
+}
+
 export function runValuation(
   inputs: CompanyInputs,
   goldPrices: GoldPriceYear[],
 ): ValuationResult {
   const fullyDiluted = computeFullyDilutedShares(inputs);
-  const marketCap = fullyDiluted.fullyDilutedShares * inputs.market.sharePrice;
+  const marketCap =
+    (fullyDiluted.fullyDilutedShares * inputs.market.sharePrice) / currentFxPerUsd(inputs);
   const enterpriseValue =
     marketCap +
     inputs.balanceSheet.totalDebt +
@@ -178,6 +307,15 @@ export function runValuation(
     {} as Record<GoldPriceScenarioName, YearResult[]>,
   );
 
+  const capitalPath = projectCapitalMarkets(inputs);
+  const aism = SCENARIOS.reduce(
+    (acc, scenario) => {
+      acc[scenario] = projectAism(inputs, goldPrices, scenario, capitalPath);
+      return acc;
+    },
+    {} as Record<GoldPriceScenarioName, AismYearResult[]>,
+  );
+
   return {
     fullyDiluted,
     marketCap,
@@ -185,5 +323,6 @@ export function runValuation(
     reserveLifeYears: computeReserveLifeYears(inputs),
     resourceLifeYears: computeResourceLifeYears(inputs),
     years,
+    aism,
   };
 }
